@@ -2293,7 +2293,7 @@ async function fuelNear(radius){
     openResults();
     if(hits.length){ ding(); flagBestPrice(); }
     if(hits.length && window.hmOpenNear){   /* v1.3.136: straight to the map and pump, no cards */
-      hits.forEach(h=>{ h.rmi=h.away; }); window.ROUTE_LINE=null; window.FP_PLANK=null; window.FP_PLANG={};
+      hits.forEach(h=>{ h.rmi=h.away; }); window.ROUTE_LINE=null; window.FP_PLANK=null; window.FP_PLANG={}; window.FP_PLANF={};
       ns(null); hmOpenNear('Fuel near '+(NEAR_AT==='you'?'you':NEAR_AT)+' · '+radius+' mi',la0,lo0); }
   }catch(e){ hideBar(); res.innerHTML='<p class="hint">'+e.message+'.</p>'; ns(esc(e.message)+'.',1); }
 }
@@ -3251,6 +3251,10 @@ function enterScreen(){ history.pushState({app:1}, ''); }
    To ship an update: add a new block at the TOP of CHANGELOG with the date and the lines.
    The tag shows up again by itself for anyone who hasn't seen the newest date. */
 const CHANGELOG = [
+  { date:'2026-12-09', items:[
+    'Version 1.3.197',
+    '**The pump says FILL UP or PARTIAL.** On a fuel plan stop, the gallons window now says FILL UP when the plan fills your tank there, or PARTIAL and the gallons (like PARTIAL 20) when it doesn\u2019t, centered in the window'
+  ]},
   { date:'2026-11-12', items:[
     'Version 1.3.196',
     '**Every Fuel Optimizer run now counts in Button use,** no matter which page it was started from. The automatic rerun when the app opens is not counted'
@@ -8165,7 +8169,7 @@ function fpCalc(){
       var l1=0; p1.forEach(function(x){ if(x.stop&&x.g>0) l1+=sg(x.stop); }); var l2=0; buys.forEach(function(b){ l2+=sg(b.s); });
       window.FP_S1=(short||!per)?0:base-real1-l1; window.FP_S2=(short||!per)?0:base-(real2+(gal1-gal2)*per)-l2;   /* v1.3.154: both plans measured on the same gallons; any gallons one plan buys more or less are counted at the route average */ })();   /* v1.3.151: savings against an average stop on the route, after discounts */
     var src=(FP_TAB==='each')?p1.filter(function(x){ return x.stop&&x.g>0; }).map(function(x){ return {s:x.stop,g:x.g}; }):buys;   /* v1.3.103: State by state puts its stops on the map */
-    window.FP_PLANK=src.map(function(b){ return b.s.la+','+b.s.lo; }); window.FP_PLANG={}; src.forEach(function(b){ var k=b.s.la+','+b.s.lo; FP_PLANG[k]=(FP_PLANG[k]||0)+b.g; }); fpBtnSync(); }catch(e){}
+    window.FP_PLANK=src.map(function(b){ return b.s.la+','+b.s.lo; }); window.FP_PLANG={}; src.forEach(function(b){ var k=b.s.la+','+b.s.lo; FP_PLANG[k]=(FP_PLANG[k]||0)+b.g; }); /* v1.3.197: mark the stops where the buy fills the tank (within 5 gallons of full) */ window.FP_PLANF={}; try{ var fFl=start, fPs=0; src.slice().sort(function(a,b){ return a.s.rmi-b.s.rmi; }).forEach(function(b){ fFl-=(b.s.rmi-fPs)/mpg; fPs=b.s.rmi; if(fFl<0) fFl=0; if(cap>0 && fFl+b.g>=cap-5) FP_PLANF[b.s.la+','+b.s.lo]=1; fFl+=b.g; }); }catch(x){} fpBtnSync(); }catch(e){}
   window.FP_SAVE_SHORT=!!short&&FP_TAB!=='each';
   if(short) warn.push('Your fuel won\u2019t reach one of the stops on this plan, even looking up to 10 miles off route. Check your gauge, or widen the miles off route in Settings so more stops show up.');
   else if(buys.some(function(b){ return b.s.wide; })) warn.push('No fuel close enough on part of this trip, so we looked up to 10 miles off route. Stops marked (wider look) are a little farther off the road.');
@@ -8971,7 +8975,7 @@ body.tier-free #freelist{display:block}
     var nx=(LASTHITS||[]).filter(function(x){ return plan[x.la+','+x.lo] && isFinite(x.rmi) && isFinite(h.rmi) && x.rmi>h.rmi+0.5; }).sort(function(a,b){ return a.rmi-b.rmi; })[0];
     var pv=(LASTHITS||[]).filter(function(x){ return plan[x.la+','+x.lo] && isFinite(x.rmi) && isFinite(h.rmi) && x.rmi<h.rmi-0.5; }).sort(function(a,b){ return b.rmi-a.rmi; })[0];
     var fs=(LASTHITS||[]).filter(function(x){ return plan[x.la+','+x.lo] && isFinite(x.rmi); }).sort(function(a,b){ return a.rmi-b.rmi; })[0];
-    var g=Math.round(gl); return {h:h, pv:pv, fs:pv?fs:null, only:(!nx&&!pv), g:g, pr:pr, tot:(g*pr).toFixed(2), nx:nx, mi:nx?Math.round(nx.rmi-h.rmi):0};
+    var g=Math.round(gl); return {h:h, pv:pv, fs:pv?fs:null, only:(!nx&&!pv), g:g, full:!!(window.FP_PLANF||{})[h.la+','+h.lo], pr:pr, tot:(g*pr).toFixed(2), nx:nx, mi:nx?Math.round(nx.rmi-h.rmi):0};
   }
   /* v1.3.103: a stop that isn't on your fuel plan gets its own big pump: its prices, and the sign points to your next plan stop */
   function ppDataOff(h){
@@ -9112,15 +9116,15 @@ body.tier-free #freelist{display:block}
     var NS='http://www.w3.org/2000/svg', H=40, CW=14.5;
     function tx(x,y,c){ var t=document.createElementNS(NS,'text'); t.setAttribute('x',x); t.setAttribute('y',y); t.setAttribute('text-anchor','middle');
       t.setAttribute('font-family','Courier New,monospace'); t.setAttribute('font-weight','700'); t.setAttribute('font-size','23'); t.setAttribute('fill','#fff'); t.textContent=c; return t; }
-    function reels(id,str,y){ var g=document.getElementById(id), n=str.length, x0=185-(n*CW)/2+CW/2, out=[];
-      for(var i=0;i<n;i++){ var c=str[i], x=x0+i*CW;
+    function reels(id,str,y){ var g=document.getElementById(id), n=str.length, cw=Math.min(CW,150/Math.max(1,n)), x0=185-(n*cw)/2+cw/2, out=[];
+      for(var i=0;i<n;i++){ var c=str[i], x=x0+i*cw;
         if(!/[0-9]/.test(c)){ g.appendChild(tx(x,y+30,c)); continue; }
         var s=document.createElementNS(NS,'g'); for(var k=0;k<120;k++) s.appendChild(tx(x,y+30+k*H,String(k%10)));
         g.appendChild(s); out.push({el:s,d:+c}); }
       return out; }
     var all=[];
     reels('ppT','$'+d.tot,188).forEach(function(r,i){ r.end=((2+i)*10+r.d)*H; r.dur=1600+i*350; all.push(r); });
-    reels('ppG',d.off?(d.ret!=null?'$'+d.ret.toFixed(3):'--'):String(d.g),264).forEach(function(r,i){ r.end=((1+i)*10+r.d)*H; r.dur=1900+i*300; all.push(r); });
+    reels('ppG',d.off?(d.ret!=null?'$'+d.ret.toFixed(3):'--'):(d.full?'FILL UP':'PARTIAL '+d.g),264)   /* v1.3.197: FILL UP or PARTIAL and the gallons, centered */.forEach(function(r,i){ r.end=((1+i)*10+r.d)*H; r.dur=1900+i*300; all.push(r); });
     var sign=document.getElementById('ppS'), t0=performance.now(), wait=0; cancelAnimationFrame(ppTimer);
     all.forEach(function(r){ if(r.dur>wait) wait=r.dur; });   /* v1.3.97: the sign waits until the last wheel stops */
     function step(now){ var live=false, t=(now-t0-wait)/1000;
@@ -9857,7 +9861,7 @@ body.tier-free #freelist{display:block}
   window.fpChoose=function(m){ window.FPS_LASTMODE=m;   /* v1.3.166 */
     var o=document.getElementById('fpch'); if(o) o.style.display='none';
     if(m==='own'){ try{ localStorage.setItem('fps_lastplan',JSON.stringify({mode:'own',t:Date.now()})); }catch(e){}   /* v1.3.139 */
-      window.FP_MODE=null; window.FP_PLANK=null; window.FP_PLANG={}; FP_VIEW='all'; fpApplyView(); window.scrollTo(0,0);
+      window.FP_MODE=null; window.FP_PLANK=null; window.FP_PLANG={}; window.FP_PLANF={}; FP_VIEW='all'; fpApplyView(); window.scrollTo(0,0);
       if(window.ROUTE_LINE){ window.PP_OWN=true;   /* v1.3.104: Pick my own stops goes to the map with every stop's price */
         var ins=[].slice.call(document.querySelectorAll('#stops input')).map(function(i){ return i.value.trim(); }).filter(Boolean);
         var t=ins.length>1?(ins[0]===HERE?'Your location':ins[0])+' to '+ins[ins.length-1]:'Pick your stops';
@@ -10335,7 +10339,7 @@ body.tier-free #freelist{display:block}
     if(stops&&line) line=line.map(function(x){ return [Math.round(x[0]*1e5)/1e5,Math.round(x[1]*1e5)/1e5]; });
     localStorage.setItem(KEY,JSON.stringify({t:Date.now(),v:stops?v:'route',pop:pop,sc:sc,mode:window.FPS_LASTMODE||null,own:!!window.PP_OWN,
       hits:stops?LASTHITS:null,line:stops?line:null,cum:ROUTE_CUM,total:ROUTE_TOTAL,
-      plank:window.FP_PLANK||null,plang:window.FP_PLANG||{},fpmode:window.FP_MODE||null,
+      plank:window.FP_PLANK||null,plang:window.FP_PLANG||{},planf:window.FP_PLANF||{},fpmode:window.FP_MODE||null,
       pump:p?[p.la,p.lo]:null, view:(window.fpsMapView?fpsMapView():null)}));
   }catch(e){ try{ localStorage.removeItem(KEY); }catch(x){} } }
   window.addEventListener('pagehide',snap);
@@ -10365,7 +10369,7 @@ body.tier-free #freelist{display:block}
   function go(r){
     if(r.pop){   /* v1.3.188: he was in Settings or Your truck. Bring the stops back quietly, but open only that page */
       if(r.stops){ try{ LASTHITS=r.hits; window.ROUTE_LINE=r.line; ROUTE_CUM=r.cum||[]; ROUTE_TOTAL=r.total||0; window.FPS_LASTMODE=r.mode;
-        if(r.plank){ window.FP_PLANK=r.plank; window.FP_PLANG=r.plang||{}; window.FP_MODE=r.fpmode; } }catch(e){} }
+        if(r.plank){ window.FP_PLANK=r.plank; window.FP_PLANG=r.plang||{}; window.FP_PLANF=r.planf||{}; window.FP_MODE=r.fpmode; } }catch(e){} }
       r.stops=false;
       setTimeout(function(){ try{
       if(r.pop==='set'){ openSettings(); setTimeout(function(){ var bx=document.querySelector('#setpop .popbox'); if(bx) bx.scrollTop=r.sc||0; },200); }
@@ -10379,7 +10383,7 @@ body.tier-free #freelist{display:block}
         else if(r.v==='map'){ setTimeout(function(){ try{ if(window.OWN_REP_ON) ownRepClose(); if(window.HM_PP&&window.ppClose) ppClose(); }catch(e){} },400);
           if(r.view){ setTimeout(function(){ fpsMapSet(r.view); },900); setTimeout(function(){ fpsMapSet(r.view); },1800); } } };
       if(r.mode==='own'||r.own){ window.fpChoose('own'); setTimeout(then,900); }
-      else if(r.plank&&r.plank.length&&window.hmOpenPlan){ window.FP_PLANK=r.plank; window.FP_PLANG=r.plang||{}; window.FP_MODE=r.fpmode; window.PP_OWN=false;
+      else if(r.plank&&r.plank.length&&window.hmOpenPlan){ window.FP_PLANK=r.plank; window.FP_PLANG=r.plang||{}; window.FP_PLANF=r.planf||{}; window.FP_MODE=r.fpmode; window.PP_OWN=false;
         hmOpenPlan(); setTimeout(then,900); }
     }catch(e){}
   }
