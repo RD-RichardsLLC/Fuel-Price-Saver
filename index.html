@@ -3252,6 +3252,12 @@ function enterScreen(){ history.pushState({app:1}, ''); }
    The tag shows up again by itself for anyone who hasn't seen the newest date. */
 const CHANGELOG = [
   { date:'2026-12-09', items:[
+    'Version 1.3.199',
+    '**The optimizer picks the cheaper pump when it’s nearly a tie.** If a stop earlier in the same state is at least 3 cents a gallon cheaper at the pump, and buying there costs the whole trip $5 or less more, the plan buys there instead. Example: Napoleon, OH to San Antonio now picks Effingham, IL instead of Mt. Vernon, IL',
+    '**Any gallons that don’t fit go on your next stop.** If the earlier stop can’t hold the whole buy, the rest is added to the next stop on the plan',
+    '**Optimizer Plus uses the same rule** on every route it compares'
+  ]},
+  { date:'2026-12-09', items:[
     'Version 1.3.198',
     '**New: Optimizer Plus.** It\u2019s a new choice on How do you want to buy fuel, under Fuel Optimizer. It gets 2 or 3 truck routes for your trip and checks each one for miles, climbing and the wind forecast for when you\u2019d be driving it, then works out your mpg and the fuel plan on each route at today\u2019s after-tax prices',
     '**Pick your route.** Each route shows its highways, miles, climbing, wind, your mpg, fuel stops and total fuel cost, with the cheapest one marked BEST. Tap Use this route and you go straight to the map and pump like the regular Fuel Optimizer',
@@ -8155,6 +8161,32 @@ function fpCalc(){
     f=start; pos=0; var fmin=Infinity;
     tg.forEach(function(t){ var st=stns[t.i]; f-=(st.rmi-pos)/mpg; pos=st.rmi; if(f<0) f=0; if(f<fmin) fmin=f;
       var g=Math.max(0,Math.ceil(Math.min(t.k*U,cap)-f)); if(g>0){ f+=g; buys.push({s:st,g:g,lvl:f}); } });
+    /* v1.3.199: near-tie rule. If a cheaper pump price sits earlier in the same state (3 cents or more cheaper, before the
+       stop the plan picked), move the buy there when the whole trip costs $5 or less more. Gallons that won't fit there
+       go on the next stop of the plan. Example: Napoleon, OH to San Antonio picked Mt. Vernon, IL ($4.13) over
+       Effingham, IL ($4.02) to save about $1. */
+    var fpSim=function(L,noEnd){ var fl=start, ps=0, mn=Infinity;
+      for(var q=0;q<L.length;q++){ fl-=(L[q].s.rmi-ps)/mpg; ps=L[q].s.rmi; if(fl< -0.01) return null; if(fl<0) fl=0; if(fl<mn) mn=fl;
+        fl+=L[q].g; if(fl>cap+0.5) return null; L[q].lvl=fl; }
+      if(!noEnd && fl-(total-ps)/mpg<endX-1.01) return null; return {f:fl,pos:ps,fmin:mn}; };
+    var fpTot=function(L){ var x=0; L.forEach(function(b){ x+=b.g*fpCost(b.s); }); return x; };
+    for(var bi=0;bi<buys.length;bi++){
+      var bb=buys[bi], prevPos=bi>0?buys[bi-1].s.rmi:-1;
+      var cands=stns.filter(function(h){ return h!==bb.s && h.st===bb.s.st && h.rmi>prevPos && h.rmi<bb.s.rmi && (!h.wide||bb.s.wide)
+                    && isFinite(fpPump(h)) && fpPump(h)<=fpPump(bb.s)-0.03; })
+                    .sort(function(a,b){ return fpPump(a)-fpPump(b)||a.rmi-b.rmi; });
+      for(var ci=0;ci<cands.length;ci++){
+        var E=cands[ci], before=fpSim(buys.slice(0,bi),true); if(!before) continue;
+        var lvl0=before.f, ps0=before.pos, arr=lvl0-(E.rmi-ps0)/mpg; if(arr< -0.01) continue;
+        var gE=Math.min(bb.g,Math.floor(cap-Math.max(arr,0))), rest=bb.g-gE;
+        if(gE<20) continue;
+        var trial=buys.map(function(b){ return {s:b.s,g:b.g,lvl:b.lvl}; }); trial[bi]={s:E,g:gE,lvl:0};
+        if(rest>0){ if(bi+1>=trial.length) continue; trial[bi+1].g+=rest; }
+        if(!fpSim(trial)) continue;
+        if(fpTot(trial)-fpTot(buys)<=5){ buys=trial; break; }
+      }
+    }
+    { var rs=fpSim(buys); if(rs){ f=rs.f; pos=rs.pos; fmin=rs.fmin; } }
   } else short=true;
   window.FP_LOW=(typeof fmin!=='undefined'&&isFinite(fmin))?fmin:Infinity;
   f-=(total-pos)/mpg; window.FP_XTRA=Math.max(0,f-endX); if(f< -0.5) short=true; else if(f<endX-1) warn.push('You\u2019ll get there with less than '+Math.round(endTot)+' gal. There isn\u2019t a stop late enough on the route to top off.');
