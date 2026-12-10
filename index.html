@@ -3252,6 +3252,10 @@ function enterScreen(){ history.pushState({app:1}, ''); }
    The tag shows up again by itself for anyone who hasn't seen the newest date. */
 const CHANGELOG = [
   { date:'2026-12-09', items:[
+    'Version 1.3.200',
+    '**Optimizer Plus shows the whole route.** Each route now lists every interstate and US highway it runs on for 10 miles or more, in the order you drive them, not just the 3 longest. Example: Napoleon, OH to San Antonio can show US 24, I-69, I-70, I-44, US 69 and US 75, so you can tell if a route cuts down US 69 at Big Cabin or runs through Oklahoma City'
+  ]},
+  { date:'2026-12-09', items:[
     'Version 1.3.199',
     '**The optimizer picks the cheaper pump when it’s nearly a tie.** If a stop earlier in the same state is at least 3 cents a gallon cheaper at the pump, and buying there costs the whole trip $5 or less more, the plan buys there instead. Example: Napoleon, OH to San Antonio now picks Effingham, IL instead of Mt. Vernon, IL',
     '**Any gallons that don’t fit go on your next stop.** If the earlier stop can’t hold the whole buy, the rest is added to the next stop on the plan',
@@ -10505,7 +10509,9 @@ body.tier-free #freelist{display:block}
       var best=1e9, bi=0; for(var i=0;i<line.length-step;i+=step){ var d=segDistMi(la,lo,line[i][0],line[i][1],line[i+step][0],line[i+step][1]); if(d<best){ best=d; bi=i; } if(best<0.15) break; }
       if(best<=maxMi) hits.push({b:s[0],c:s[1],st:s[2],la:la,lo:lo,ret:s[5],disc:s[6],ifta:s[7],pre:s[8],prod:s[9],off:Math.round(best*10)/10,pos:bi,rmi:cum[bi]||0,leg:legOf(bi)}); });
     try{ hits.sort(function(a,b){ return rankVal(a)-rankVal(b); }); }catch(e){}
-    var top=Object.keys(hwy).filter(function(x){ return /^(I|US)[-\s]?\d/i.test(x); }).sort(function(a,b){ return hwy[b]-hwy[a]; }).slice(0,3);
+    /* v1.3.200: list every interstate and US highway the route runs on for 10 miles or more, in driving order
+       (was only the 3 longest, which hid legs like US 24 or US 69 and made routes hard to tell apart) */
+    var top=Object.keys(hwy).filter(function(x){ return /^(I|US)[-\s]?\d/i.test(x) && hwy[x]>=16093; });
     var order=[]; ins.forEach(function(n){ if(top.indexOf(n.r)>=0&&order.indexOf(n.r)<0) order.push(n.r); });
     return {line:line,cum:cum,mi:dist/1609.34,dur:dur,climb:climb,hits:hits,legs:legs.length>1?legs:null,tt:{ins:ins,toll:[]},via:order,iu:tot?iu/tot:null};
   }
