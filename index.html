@@ -1450,7 +1450,31 @@ function relabel(){
 }
 // ---- "Use my location": a real value that rides in its box, offered once ----
 const PIN_SVG='<svg viewBox="0 0 16 20" width="15" height="19" aria-hidden="true"><path d="M8 19c-4-5-6.5-8-6.5-11.5a6.5 6.5 0 0 1 13 0C14.5 11 12 14 8 19z" fill="#f26a21"/><circle cx="8" cy="7.5" r="2.4" fill="#13273f"/></svg>';
-function markLoc(inp){ inp.classList.toggle('isloc', inp.value===HERE); }
+function markLoc(inp){ inp.classList.toggle('isloc', inp.value===HERE); try{ locName(inp); }catch(e){} }
+/* v1.3.201: when the box says Your location, show the town the phone's GPS puts you in, so you know it has you in the right place */
+let HERE_CITY=null, HERE_CITY_T=0, HERE_CITY_BUSY=false;
+function locNameText(){ return HERE_CITY ? 'Near '+HERE_CITY : 'Finding where you are\u2026'; }
+function locName(inp){
+  const w=inp.closest('.fieldwrap')||inp.parentNode; if(!w) return; let el=w.querySelector('.locname');
+  if(inp.value!==HERE){ if(el) el.remove(); return; }
+  if(!el){ el=document.createElement('div'); el.className='locname'; el.style.cssText='font:700 13px Arial;color:#44546a;margin:3px 2px 0'; inp.insertAdjacentElement('afterend',el); }
+  el.textContent=locNameText();
+  if(!HERE_CITY || Date.now()-HERE_CITY_T>600000) hereCityLookup();
+}
+function locNamesAll(msg){ document.querySelectorAll('.locname').forEach(e=>{ e.textContent=msg||locNameText(); }); }
+function hereCityLookup(){
+  if(HERE_CITY_BUSY || !navigator.geolocation) return; HERE_CITY_BUSY=true;
+  navigator.geolocation.getCurrentPosition(p=>cityFromLL(p.coords.latitude,p.coords.longitude),
+    ()=>{ HERE_CITY_BUSY=false; locNamesAll('Location is off, so the app can\u2019t tell where you are'); },
+    {enableHighAccuracy:false, timeout:15000, maximumAge:120000});
+}
+function cityFromLL(la,lo){
+  HERE_CITY_BUSY=true;
+  fetch('https://photon.komoot.io/reverse?lat='+la+'&lon='+lo+'&lang=en&limit=1').then(r=>{ if(!r.ok) throw 0; return r.json(); }).then(d=>{
+    const pr=(((d||{}).features||[])[0]||{}).properties||{}, c=pr.city||pr.town||pr.village||pr.county||pr.name;
+    if(c){ HERE_CITY=shortPlace(c+(pr.state?', '+pr.state:'')); HERE_CITY_T=Date.now(); }
+  }).catch(()=>{}).then(()=>{ HERE_CITY_BUSY=false; locNamesAll(HERE_CITY?null:'Couldn\u2019t look up your town'); });
+}
 function locUsed(except){ return [...stopsEl.querySelectorAll('input')].some(i=>i!==except && i.value===HERE); }
 function locOption(sug,input){
   if(!input.closest('#stops') || input.value===HERE || locUsed(input)) return false;
@@ -2006,7 +2030,7 @@ function getHere(){
   return new Promise((ok,fail)=>{
     if(!navigator.geolocation){ fail(new Error('This device can\'t share its location. Type a start city')); return; }
     navigator.geolocation.getCurrentPosition(
-      p=>{ HERE_LL=p.coords.latitude+','+p.coords.longitude; ok([p.coords.longitude, p.coords.latitude, HERE]); },
+      p=>{ HERE_LL=p.coords.latitude+','+p.coords.longitude; try{ cityFromLL(p.coords.latitude,p.coords.longitude); }catch(e){} ok([p.coords.longitude, p.coords.latitude, HERE]); },
       e=>fail(new Error(e.code===1
         ? 'Location is turned off for this app. Allow location, or type a start city'
         : 'Couldn\'t get your location. Type a start city')),
@@ -3251,6 +3275,15 @@ function enterScreen(){ history.pushState({app:1}, ''); }
    To ship an update: add a new block at the TOP of CHANGELOG with the date and the lines.
    The tag shows up again by itself for anyone who hasn't seen the newest date. */
 const CHANGELOG = [
+  { date:'2026-12-09', items:[
+    'Version 1.3.201',
+    '**Optimizer Plus tells you what the best route saves.** A green box at the top shows how much the best route saves over the others, fuel and tolls together',
+    '**Truck tolls are counted.** Each route shows its tolls for your number of axles (set in Your truck), priced the cheapest way to pay, usually a toll pass. The best route is picked on fuel plus tolls',
+    '**Climbing is now called Total feet climbed.** It adds up every uphill on the route, so it isn\u2019t how high you\u2019ll be',
+    '**New wind compass on each route.** The top is the way you\u2019re heading and the orange arrow shows which way the wind blows. Under it, a tally shows how much of the trip is headwind, tailwind, crosswind or light',
+    '**The wind is checked for when you\u2019ll get there.** Each stretch uses the forecast for the day and hour you\u2019d reach it, driving about 550 miles a day',
+    '**Your location now shows your town.** When a box says Your location, the town your phone\u2019s GPS puts you in shows under it, so you can tell right away it has you in the right place'
+  ]},
   { date:'2026-12-09', items:[
     'Version 1.3.200',
     '**Optimizer Plus shows the whole route.** Each route now lists every interstate and US highway it runs on for 10 miles or more, in the order you drive them, not just the 3 longest. Example: Napoleon, OH to San Antonio can show US 24, I-69, I-70, I-44, US 69 and US 75, so you can tell if a route cuts down US 69 at Big Cabin or runs through Oklahoma City'
@@ -10463,13 +10496,16 @@ body.tier-free #freelist{display:block}
       '&vehicle[height]='+Math.round(o.h*100)+'&vehicle[grossWeight]='+Math.round(o.w)+'&vehicle[width]=259'+
       (o.len?'&vehicle[length]='+Math.round(o.len*100):'')+(o.ax?'&vehicle[axleCount]='+o.ax:'')+'&vehicle[trailerCount]=1'+
       (o.toll?'&avoid[features]=tollRoad':'')+'&exclude[countries]=CAN,MEX&alternatives=2&spans=length,routeNumbers,names&apikey='+HERE_KEY;
-    var call=async function(pp,elev){
+    var call=async function(pp,elev,tl){
       var via=pp.slice(1,-1).map(function(p){ return '&via='+ll(p); }).join('');
-      var r=await fetch('https://router.hereapi.com/v8/routes?origin='+ll(pp[0])+'&destination='+ll(pp[pp.length-1])+via+q+'&return=polyline,summary'+(elev?',elevation':''));
+      var r=await fetch('https://router.hereapi.com/v8/routes?origin='+ll(pp[0])+'&destination='+ll(pp[pp.length-1])+via+q+'&return=polyline,summary'+(elev?',elevation':'')+(tl?',tolls&currency=USD':''));
       var d=null; try{ d=await r.json(); }catch(e){}
       if(!r.ok||!d||!d.routes||!d.routes.length) throw new Error('HERE '+r.status);
       return d.routes; };
-    var get=async function(pp){ try{ return {r:await call(pp,true),el:true}; }catch(e){ return {r:await call(pp,false),el:false}; } };
+    /* v1.3.201: ask for truck tolls too (priced for your axles, weight and height); fall back step by step if HERE says no */
+    var get=async function(pp){ var tries=[[1,1],[0,1],[1,0],[0,0]], err=null;
+      for(var t=0;t<tries.length;t++){ try{ return {r:await call(pp,!!tries[t][0],!!tries[t][1]),el:!!tries[t][0],tl:!!tries[t][1]}; }catch(e){ err=e; } }
+      throw err; };
     var whole=await get(P);
     if(whole.r.length>1||P.length<3) return whole;
     /* with in-between stops, HERE may give one route only: look for other roads leg by leg */
@@ -10478,10 +10514,10 @@ body.tier-free #freelist{display:block}
       if(j>0 && !legs.some(function(L){ return L.r.length>j; })) break;
       var secs=[]; legs.forEach(function(L){ var R=L.r[Math.min(j,L.r.length-1)]; (R.sections||[]).forEach(function(S){ secs.push(S); }); });
       out.push({sections:secs}); }
-    return {r:out,el:legs.every(function(L){ return L.el; })};
+    return {r:out,el:legs.every(function(L){ return L.el; }),tl:legs.every(function(L){ return L.tl; })};
   }
   /* ---- one route: line, miles, climbing, highways, fuel stops along it ---- */
-  function build(R,el){
+  function build(R,el,tl){
     var co=[], dist=0, dur=0, ins=[], legs=[], hwy={}, iu=0, tot=0, names=window.ROUTE_NAMES||[];
     (R.sections||[]).forEach(function(S,si){
       var base=co.length, mo=dist, line=S.polyline?dec3(S.polyline):[], sm=S.summary||{};
@@ -10513,24 +10549,43 @@ body.tier-free #freelist{display:block}
        (was only the 3 longest, which hid legs like US 24 or US 69 and made routes hard to tell apart) */
     var top=Object.keys(hwy).filter(function(x){ return /^(I|US)[-\s]?\d/i.test(x) && hwy[x]>=16093; });
     var order=[]; ins.forEach(function(n){ if(top.indexOf(n.r)>=0&&order.indexOf(n.r)<0) order.push(n.r); });
-    return {line:line,cum:cum,mi:dist/1609.34,dur:dur,climb:climb,hits:hits,legs:legs.length>1?legs:null,tt:{ins:ins,toll:[]},via:order,iu:tot?iu/tot:null};
+    /* v1.3.201: truck tolls, the cheapest way to pay each one (usually a toll pass) */
+    var toll=0; (R.sections||[]).forEach(function(S){ (S.tolls||[]).forEach(function(t){ var lo=null;
+      (t.fares||[]).forEach(function(f){ var pr=f.convertedPrice||f.price||{}, v=+pr.value; if(isFinite(v)&&(!pr.currency||pr.currency==='USD')&&(lo==null||v<lo)) lo=v; });
+      if(lo!=null) toll+=lo; }); });
+    return {line:line,cum:cum,mi:dist/1609.34,dur:dur,climb:climb,hits:hits,legs:legs.length>1?legs:null,tt:{ins:ins,toll:[]},via:order,iu:tot?iu/tot:null,toll:tl?toll:null};
   }
   /* ---- wind forecast along each route, for when the truck would be there ---- */
   async function winds(list){
-    var pts=[], N=8, t0=Date.now();
-    list.forEach(function(R,ri){ for(var j=0;j<N;j++){ var fm=(j+0.5)/N*R.mi, ix=0; while(ix<R.cum.length-1&&R.cum[ix]<fm) ix++;
-      var a=R.line[Math.max(0,ix-3)], b=R.line[Math.min(R.line.length-1,ix+3)];
-      pts.push({ri:ri,la:R.line[ix][0],lo:R.line[ix][1],br:bearing(a,b),t:t0+(j+0.5)/N*R.dur*1000}); } });
+    /* v1.3.201: each stretch is checked against the forecast for when you'd get there, driving about 550 miles a day */
+    var pts=[], t0=Date.now(), DAY=550, maxDay=0;
+    list.forEach(function(R,ri){ var N=Math.max(8,Math.min(16,Math.round(R.mi/100))), mph=R.dur>0?R.mi/(R.dur/3600):55;
+      for(var j=0;j<N;j++){ var fm=(j+0.5)/N*R.mi, ix=0; while(ix<R.cum.length-1&&R.cum[ix]<fm) ix++;
+        var a=R.line[Math.max(0,ix-3)], b=R.line[Math.min(R.line.length-1,ix+3)], day=Math.floor(fm/DAY); if(day>maxDay) maxDay=day;
+        pts.push({ri:ri,la:R.line[ix][0],lo:R.line[ix][1],br:bearing(a,b),t:t0+day*86400000+((fm-day*DAY)/mph)*3600000}); } });
     var u='https://api.open-meteo.com/v1/forecast?latitude='+pts.map(function(p){ return p.la.toFixed(3); }).join(',')+'&longitude='+pts.map(function(p){ return p.lo.toFixed(3); }).join(',')+
-      '&hourly=wind_speed_10m,wind_direction_10m&wind_speed_unit=mph&forecast_days=4&timezone=GMT';
+      '&hourly=wind_speed_10m,wind_direction_10m&wind_speed_unit=mph&forecast_days='+Math.min(16,maxDay+2)+'&timezone=GMT';
     var r=await fetch(u); if(!r.ok) throw new Error('wind '+r.status); var d=await r.json(); if(!Array.isArray(d)) d=[d];
-    var sum=list.map(function(){ return {h:0,n:0}; });
+    var sum=list.map(function(){ return {h:0,n:0,x:0,y:0,sp:0,c:{head:0,tail:0,cross:0,light:0}}; });
     pts.forEach(function(p,i){ var H=(d[i]||{}).hourly; if(!H||!H.time) return; var s0=Date.parse(H.time[0]+':00Z'), ix=Math.max(0,Math.min(H.time.length-1,Math.round((p.t-s0)/3600000)));
       var sp=H.wind_speed_10m[ix], dir=H.wind_direction_10m[ix]; if(!(sp>=0)||dir==null) return;
-      var head=sp*Math.cos((dir-p.br)*Math.PI/180);   /* wind blows FROM dir: plus = in your face */
-      sum[p.ri].h+=head; sum[p.ri].n++; });
-    list.forEach(function(R,ri){ R.wind=sum[ri].n?sum[ri].h/sum[ri].n:null; });
+      var rel=((dir-p.br)%360+360)%360, rr=rel*Math.PI/180;   /* wind blows FROM rel, 0 = straight in your face */
+      var head=sp*Math.cos(rr), S=sum[p.ri];
+      S.h+=head; S.n++; S.x+=sp*Math.sin(rr); S.y+=sp*Math.cos(rr); S.sp+=sp;
+      if(sp<5) S.c.light++; else if(rel<=60||rel>=300) S.c.head++; else if(rel>=120&&rel<=240) S.c.tail++; else S.c.cross++; });
+    list.forEach(function(R,ri){ var S=sum[ri]; R.wind=S.n?S.h/S.n:null;
+      if(S.n){ R.wtally={head:S.c.head/S.n*100,tail:S.c.tail/S.n*100,cross:S.c.cross/S.n*100,light:S.c.light/S.n*100};
+        R.wrel=(Math.atan2(S.x,S.y)*180/Math.PI+360)%360; R.wsp=S.sp/S.n; } else { R.wtally=null; R.wrel=null; } });
   }
+  /* compass: the top is the way you're heading, the orange arrow shows which way the wind is blowing */
+  function compass(R){ if(R.wrel==null) return '';
+    var A=Math.round((R.wrel+180)%360);
+    return '<svg width="40" height="40" viewBox="-22 -22 44 44" style="vertical-align:middle;margin-left:6px" aria-label="Wind compass">'+
+      '<circle r="20" fill="#f4f7fb" stroke="#cfd8e3" stroke-width="2"/><path d="M0 -20 L-4 -13 L4 -13 Z" fill="#0070e4"/>'+
+      '<g transform="rotate('+A+')"><line x1="0" y1="11" x2="0" y2="-7" stroke="#f26a21" stroke-width="3.5" stroke-linecap="round"/><path d="M0 -13 L-5.5 -5 L5.5 -5 Z" fill="#f26a21"/></g></svg>'; }
+  function tally(R){ var T=R.wtally; if(!T) return ''; var bits=[];
+    [['head','headwind'],['tail','tailwind'],['cross','crosswind'],['light','light']].forEach(function(k){ var v=Math.round(T[k[0]]); if(v>0) bits.push(v+'% '+k[1]); });
+    return bits.join(' · '); }
   /* mpg on this route: headwind costs about 1.2% more fuel per mph (tailwind saves about half that),
      and climbing beyond normal rolling hills costs about 0.8 gal per 1,000 ft for an 80,000 lb truck */
   function effMpg(R,base,wLb){
@@ -10577,7 +10632,7 @@ body.tier-free #freelist{display:block}
     busy('Finding your truck routes…');
     var o=truckOpt(), base=parseFloat($('fpmpg').value)||(+(getTruck()||{}).mpg)||6.5, wLb=+(getTruck()||{}).wt||80000;
     var got=null; try{ got=await hereAlts(stops,o); }catch(e){ got=null; }
-    var list=[]; if(got) got.r.forEach(function(R){ var b=build(R,got.el); if(b) list.push(b); });
+    var list=[]; if(got) got.r.forEach(function(R){ var b=build(R,got.el,got.tl); if(b) list.push(b); });
     if(!list.length){ opPlain('The route service didn’t send other routes right now, so this trip uses your regular route.'); return; }
     /* drop near copies of the same route */
     list=list.filter(function(R,i){ return !list.slice(0,i).some(function(Q){ return Math.abs(Q.mi-R.mi)<1 && Q.via.join()===R.via.join(); }); });
@@ -10589,36 +10644,50 @@ body.tier-free #freelist{display:block}
     await new Promise(function(r){ setTimeout(r,30); });
     list.forEach(function(R){ R.mpg=effMpg(R,base,wLb); R.plan=sim(R); });
     var ok=list.filter(function(R){ return R.plan&&!R.plan.short&&isFinite(R.plan.cost); });
-    var best=ok.length?ok.reduce(function(a,b){ return b.plan.cost<a.plan.cost?b:a; }):null;
-    OP={list:list,best:best,base:base,windOk:windOk,dropped:dropped,el:got.el};
+    ok.forEach(function(R){ R.total=R.plan.cost+(R.toll||0); });   /* v1.3.201: fuel plus tolls */
+    var best=ok.length?ok.reduce(function(a,b){ return b.total<a.total?b:a; }):null;
+    OP={list:list,best:best,ok:ok,base:base,windOk:windOk,dropped:dropped,el:got.el,tl:got.tl,ax:o.ax||5};
     show();
   };
   function opPlain(msg){ page().innerHTML=head('')+'<div style="border:2px solid #f26a21;border-radius:14px;padding:16px;font-size:16px;line-height:1.4">'+msg+'</div>'+
       '<button type="button" onclick="opPlusFinish(-1)" style="display:block;width:100%;margin-top:14px;padding:14px;border:0;border-radius:12px;background:#1f9a44;color:#fff;font:700 18px Arial">Go to my fuel plan</button></div>'; }
   function show(){
-    var L=OP.list, m0=L[0], o=page(), h=head('Your truck routes, checked for hills, wind and fuel cost. Tap the one you want.');
+    var L=OP.list, m0=L[0], o=page(), h=head('Your truck routes, checked for hills, wind, tolls and fuel cost. Tap the one you want.');
+    /* v1.3.201: what the best route saves, all in */
+    if(OP.best&&OP.ok.length>1){ var srt=OP.ok.slice().sort(function(a,b){ return a.total-b.total; }), bn=L.indexOf(OP.best)+1,
+        nxt=srt[1].total-OP.best.total, wst=srt[srt.length-1].total-OP.best.total;
+      h+='<div style="border:2px solid #1f9a44;background:#f1fbf4;border-radius:14px;padding:12px 14px;margin-top:4px">'+
+        '<b style="font-size:19px;color:#10233f">Route '+bn+' saves you '+(srt.length>2&&wst-nxt>=1?'up to '+money(wst):money(nxt))+'</b>'+
+        '<div style="font-size:14px;color:#44546a;margin-top:3px">'+(srt.length>2&&wst-nxt>=1?money(nxt)+' less than the next best route, '+money(wst)+' less than the most expensive one. ':'')+
+        'Fuel'+(OP.tl?' and tolls':'')+' together.</div></div>'; }
     L.forEach(function(R,i){
       var isB=OP.best===R, p=R.plan, dmi=R.mi-m0.mi;
       var wind=R.wind==null?'Not available':(Math.abs(R.wind)<3?'Light':(Math.round(Math.abs(R.wind))+' mph '+(R.wind>0?'headwind':'tailwind')));
-      var cmp=(p&&OP.best&&!isB&&isFinite(p.cost))?'<div style="font:700 14px Arial;color:#d62828;margin-top:2px">'+money(p.cost-OP.best.plan.cost)+' more than the best route</div>':'';
+      var cmp=(p&&OP.best&&!isB&&isFinite(R.total))?'<div style="font:700 14px Arial;color:#d62828;margin-top:2px">'+money(R.total-OP.best.total)+' more than the best route</div>':'';
+      var tl=R.toll==null?'Not available':(R.toll<0.5?'None':money(R.toll)), tw=tally(R);
       h+='<div style="border:2px solid '+(isB?'#1f9a44':'#cfd8e3')+';border-radius:14px;padding:12px 14px;margin-top:12px;background:'+(isB?'#f1fbf4':'#fff')+'">'+
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:18px;color:#10233f">Route '+(i+1)+(i===0?' · HERE’s main route':'')+'</b>'+
           (isB?'<span style="background:#1f9a44;color:#fff;font:800 13px Arial;padding:4px 9px;border-radius:20px">BEST</span>':'')+'</div>'+
         (R.via.length?'<div style="font:700 15px Arial;color:#0070e4;margin-top:2px">'+R.via.map(esc).join(' → ')+'</div>':'')+
         '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:15px">'+
           '<tr><td style="padding:3px 0;color:#44546a">Miles</td><td style="text-align:right;font-weight:700">'+M(R.mi)+(i>0?' <span style="color:'+(dmi>0?'#d62828':'#1f9a44')+'">('+(dmi>=0?'+':'−')+M(Math.abs(dmi))+')</span>':'')+'</td></tr>'+
-          '<tr><td style="padding:3px 0;color:#44546a">Climbing</td><td style="text-align:right;font-weight:700">'+(R.climb==null?'Not available':M(R.climb)+' ft')+'</td></tr>'+
-          '<tr><td style="padding:3px 0;color:#44546a">Wind</td><td style="text-align:right;font-weight:700">'+wind+'</td></tr>'+
+          '<tr><td style="padding:3px 0;color:#44546a">Total feet climbed</td><td style="text-align:right;font-weight:700">'+(R.climb==null?'Not available':M(R.climb)+' ft')+'</td></tr>'+
+          '<tr><td style="padding:3px 0;color:#44546a;vertical-align:middle">Wind</td><td style="text-align:right;font-weight:700;vertical-align:middle">'+wind+compass(R)+'</td></tr>'+
+          (tw?'<tr><td colspan="2" style="padding:0 0 3px;text-align:right;font-size:13px;color:#44546a">'+tw+'</td></tr>':'')+
           '<tr><td style="padding:3px 0;color:#44546a">Your mpg on this route</td><td style="text-align:right;font-weight:700">about '+R.mpg.toFixed(1)+'</td></tr>'+
           (p?'<tr><td style="padding:3px 0;color:#44546a">Fuel stops</td><td style="text-align:right;font-weight:700">'+p.n+' · '+M(p.gal)+' gal</td></tr>':'')+
-          '<tr><td style="padding:3px 0;color:#44546a">Fuel cost, after fuel tax</td><td style="text-align:right;font:800 18px Arial;color:#10233f">'+(p&&!p.short&&isFinite(p.cost)?money(p.cost):(p&&p.short?'<span style="color:#d62828;font-size:14px">Fuel won’t reach a stop</span>':'—'))+'</td></tr></table>'+cmp+
+          '<tr><td style="padding:3px 0;color:#44546a">Fuel cost, after fuel tax</td><td style="text-align:right;font-weight:700">'+(p&&!p.short&&isFinite(p.cost)?money(p.cost):(p&&p.short?'<span style="color:#d62828;font-size:14px">Fuel won’t reach a stop</span>':'—'))+'</td></tr>'+
+          '<tr><td style="padding:3px 0;color:#44546a">Tolls, '+OP.ax+' axles</td><td style="text-align:right;font-weight:700">'+tl+'</td></tr>'+
+          '<tr><td style="padding:3px 0;color:#10233f;font-weight:700">Total, fuel + tolls</td><td style="text-align:right;font:800 18px Arial;color:#10233f">'+(isFinite(R.total)?money(R.total):'—')+'</td></tr></table>'+cmp+
         '<button type="button" onclick="opPlusFinish('+i+')" style="display:block;width:100%;margin-top:10px;padding:12px;border:0;border-radius:10px;background:'+(isB?'#1f9a44':'#0070e4')+';color:#fff;font:700 17px Arial">Use this route</button></div>';
     });
     if(L.length===1) h+='<div style="margin-top:12px;font-size:14px;color:#44546a">HERE found only one truck route for this trip'+(OP.dropped?' that stays on interstates and US highways':'')+'.</div>';
     else if(OP.dropped) h+='<div style="margin-top:12px;font-size:14px;color:#44546a">'+OP.dropped+' other route'+(OP.dropped>1?'s were':' was')+' left out because '+(OP.dropped>1?'they run':'it runs')+' mostly on smaller roads.</div>';
-    h+='<div style="margin-top:14px;font-size:13px;line-height:1.45;color:#44546a">Wind is the forecast along each route for when you’d be driving it. A headwind and long climbs lower your mpg, a tailwind helps. '+
+    h+='<div style="margin-top:14px;font-size:13px;line-height:1.45;color:#44546a">Wind is the forecast along each route for when you’d reach each stretch, driving about 550 miles a day. On the compass, the top is the way you’re heading and the orange arrow shows which way the wind is blowing. A headwind and long climbs lower your mpg, a tailwind helps. '+
+      'Total feet climbed adds up every uphill on the route, not how high you’ll be. '+
+      'Tolls are HERE’s estimate for a truck with your axles, weight and height, at the cheapest way to pay, usually a toll pass. '+
       'Fuel cost uses the same after-tax prices as the Fuel Optimizer, starting from your '+M(+window.FP_NOWG||0)+' gallons now. Extra miles also mean extra time and wear, which aren’t counted here.'+
-      (OP.windOk?'':' The wind forecast didn’t come through this time.')+(OP.el?'':' Climbing wasn’t available this time.')+'</div></div>';
+      (OP.windOk?'':' The wind forecast didn’t come through this time.')+(OP.tl?'':' Tolls weren’t available this time, so totals are fuel only.')+(OP.el?'':' Climbing wasn’t available this time.')+'</div></div>';
     o.innerHTML=h; o.scrollTop=0;
   }
   /* use the picked route (or the one you had, -1) and carry on exactly like the regular Go */
